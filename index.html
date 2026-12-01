@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Escáner de códigos</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 12px; background: #f4f4f4; color: #222; }
+  h1 { font-size: 20px; margin: 4px 0 12px; }
+  #reader { width: 100%; max-width: 480px; margin: 0 auto 12px; background: #000; }
+  label { display: block; margin-top: 10px; font-weight: 600; }
+  input, select, textarea { width: 100%; box-sizing: border-box; font-size: 16px; padding: 10px; border: 1px solid #bbb; border-radius: 6px; background: #fff; }
+  button { width: 100%; font-size: 18px; padding: 14px; margin-top: 12px; border: 0; border-radius: 8px; background: #1565c0; color: #fff; }
+  button:disabled { background: #999; }
+  #btnScan { background: #37474f; }
+  #msg { margin-top: 12px; padding: 10px; border-radius: 6px; display: none; }
+  .ok { background: #c8e6c9; }
+  .err { background: #ffcdd2; }
+</style>
+</head>
+<body>
+<h1>Escáner de códigos</h1>
+
+<div id="reader"></div>
+<button id="btnScan" type="button">Iniciar cámara</button>
+
+<form id="form">
+  <label for="codigo">Código</label>
+  <input id="codigo" required placeholder="Escanea o escribe el código">
+
+  <label for="formato">Formato</label>
+  <input id="formato" readonly placeholder="EAN-13 o Code 128">
+
+  <label for="tipo">Tipo</label>
+  <select id="tipo">
+    <option value="Bodega">Bodega</option>
+    <option value="Medidor">Medidor</option>
+  </select>
+
+  <label id="lblCant" for="cantidad">Cantidad</label>
+  <input id="cantidad" type="number" step="any" min="0" required>
+
+  <label for="usuario">Usuario</label>
+  <input id="usuario" required>
+
+  <label for="notas">Notas</label>
+  <textarea id="notas" rows="3"></textarea>
+
+  <button id="btnSave" type="submit">Guardar</button>
+</form>
+
+<div id="msg"></div>
+
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script>
+  // Configuración: el token debe coincidir con el del script de Apps Script.
+  const ENDPOINT = "https://script.google.com/macros/s/AKfycbxsZ3Ss1WgpwKpfLVBiraQ2zg_qc1Tp_P2jK9T7ullihsBXnr8eMt5JaWhahjHw4-8_Zw/exec";
+  const TOKEN = "esc-K7vQ2mZp9Rt4-Xw8LbN3cYh6Ds1";
+  const HOJA = "Escaneos";
+
+  const $ = (id) => document.getElementById(id);
+  let scanner = null;
+
+  function showMsg(text, ok) {
+    const m = $("msg");
+    m.textContent = text;
+    m.className = ok ? "ok" : "err";
+    m.style.display = "block";
+  }
+
+  $("tipo").addEventListener("change", () => {
+    $("lblCant").textContent = $("tipo").value === "Medidor" ? "Lectura" : "Cantidad";
+  });
+
+  async function stopScan() {
+    if (scanner) {
+      const s = scanner;
+      scanner = null;
+      try { await s.stop(); s.clear(); } catch (e) {}
+    }
+    $("btnScan").textContent = "Iniciar cámara";
+  }
+
+  $("btnScan").addEventListener("click", async () => {
+    if (scanner) { await stopScan(); return; }
+    scanner = new Html5Qrcode("reader", {
+      formatsToSupport: [Html5QrcodeSupportedFormats.EAN_13, Html5QrcodeSupportedFormats.CODE_128],
+      verbose: false
+    });
+    try {
+      await scanner.start(
+        { facingMode: "environment" },
+        { fps: 10, qrbox: { width: 280, height: 140 } },
+        (text, result) => {
+          const fmt = result.result.format.formatName;
+          if (fmt !== "EAN_13" && fmt !== "CODE_128") return;
+          $("codigo").value = text;
+          $("formato").value = fmt === "EAN_13" ? "EAN-13" : "Code 128";
+          stopScan();
+        },
+        () => {}
+      );
+      $("btnScan").textContent = "Detener cámara";
+    } catch (err) {
+      scanner = null;
+      showMsg("No se pudo abrir la cámara: " + err, false);
+    }
+  });
+
+  $("form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const codigo = $("codigo").value.trim();
+    if (!codigo) { showMsg("Falta el código.", false); return; }
+
+    const payload = {
+      token: TOKEN,
+      hoja: HOJA,
+      fecha: new Date().toISOString(),
+      tipo: $("tipo").value,
+      codigo: codigo,
+      formato: $("formato").value,
+      cantidad: $("cantidad").value,
+      usuario: $("usuario").value.trim(),
+      notas: $("notas").value.trim()
+    };
+
+    const btn = $("btnSave");
+    btn.disabled = true;
+    try {
+      // text/plain evita la comprobación previa CORS que Apps Script no admite.
+      const res = await fetch(ENDPOINT, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (data.ok) {
+        showMsg("Guardado en la hoja.", true);
+        $("codigo").value = "";
+        $("formato").value = "";
+        $("cantidad").value = "";
+        $("notas").value = "";
+      } else {
+        showMsg("Error: " + data.error, false);
+      }
+    } catch (err) {
+      showMsg("Error de red: " + err, false);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+</script>
+</body>
+</html>
